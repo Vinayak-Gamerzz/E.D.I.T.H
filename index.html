@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>EDITH</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#060a10;
+    --panel:#0b121a;
+    --panel-line:#16232e;
+    --cyan:#4ee1ff;
+    --cyan-dim:#1c4e5c;
+    --amber:#ff9e4a;
+    --text:#e6f2f6;
+    --text-dim:#5c7480;
+    --ok:#6effa3;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{height:100%;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:'JetBrains Mono', monospace;
+    overflow:hidden;
+    position:relative;
+  }
+
+  /* faint grid + scanline atmosphere */
+  .grid-overlay{
+    position:fixed; inset:0; pointer-events:none; z-index:1;
+    background-image:
+      linear-gradient(rgba(78,225,255,0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(78,225,255,0.035) 1px, transparent 1px);
+    background-size:42px 42px;
+    mask-image: radial-gradient(ellipse at center, black 0%, transparent 75%);
+  }
+  .scanline{
+    position:fixed; inset:0; pointer-events:none; z-index:2;
+    background:linear-gradient(rgba(78,225,255,0.02) 50%, transparent 50%);
+    background-size:100% 4px;
+    opacity:0.4;
+  }
+  .vignette{
+    position:fixed; inset:0; pointer-events:none; z-index:1;
+    box-shadow: inset 0 0 220px rgba(0,0,0,0.85);
+  }
+
+  .app{
+    position:relative; z-index:3;
+    height:100vh; width:100vw;
+    display:grid;
+    grid-template-columns: 300px 1fr 300px;
+    grid-template-rows: 64px 1fr 76px;
+    grid-template-areas:
+      "top top top"
+      "log core status"
+      "input input input";
+    gap:0;
+  }
+
+  /* top bar */
+  .topbar{
+    grid-area: top;
+    display:flex; align-items:center; justify-content:space-between;
+    padding:0 22px;
+    border-bottom:1px solid var(--panel-line);
+    background:linear-gradient(180deg, rgba(78,225,255,0.04), transparent);
+  }
+  .wordmark{
+    font-family:'Space Grotesk', sans-serif;
+    font-weight:600;
+    letter-spacing:0.28em;
+    font-size:15px;
+    color:var(--cyan);
+    text-shadow:0 0 12px rgba(78,225,255,0.5);
+  }
+  .wordmark span{color:var(--text-dim); font-weight:400; letter-spacing:0.1em; margin-left:10px; font-size:10px;}
+  .topright{display:flex; align-items:center; gap:22px; font-size:10.5px; color:var(--text-dim); letter-spacing:0.08em;}
+  .clock{color:var(--text);}
+  .gear{
+    cursor:pointer; color:var(--text-dim); font-size:15px; user-select:none;
+    transition:color .2s, transform .4s;
+  }
+  .gear:hover{color:var(--cyan); transform:rotate(35deg);}
+
+  /* left log panel */
+  .log-panel{
+    grid-area: log;
+    border-right:1px solid var(--panel-line);
+    display:flex; flex-direction:column;
+    padding:16px 14px;
+    overflow:hidden;
+  }
+  .panel-label{
+    font-size:9.5px; letter-spacing:0.22em; color:var(--text-dim);
+    margin-bottom:12px; padding-bottom:8px; border-bottom:1px solid var(--panel-line);
+  }
+  .log-scroll{
+    flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px;
+    padding-right:4px;
+  }
+  .log-scroll::-webkit-scrollbar{width:3px;}
+  .log-scroll::-webkit-scrollbar-thumb{background:var(--cyan-dim);}
+  .log-entry{font-size:11px; line-height:1.5; opacity:0; animation: fadeIn .4s forwards;}
+  .log-entry .tag{font-size:8.5px; letter-spacing:.12em; display:block; margin-bottom:2px;}
+  .log-entry.user .tag{color:var(--amber);}
+  .log-entry.edith .tag{color:var(--cyan);}
+  .log-entry.sys .tag{color:var(--text-dim);}
+  .log-entry .txt{color:var(--text);}
+  .log-entry.sys .txt{color:var(--text-dim); font-style:italic;}
+  @keyframes fadeIn{ to{opacity:1;} }
+
+  /* center core */
+  .core-panel{
+    grid-area: core;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    position:relative;
+    gap:26px;
+  }
+  .core-wrap{ position:relative; width:280px; height:280px; }
+  .core-wrap svg{ position:absolute; inset:0; width:100%; height:100%; }
+  .ring{ fill:none; stroke:var(--cyan); opacity:0.55; }
+  .ring-outer{ stroke-width:1; opacity:0.25; }
+  .ring-mid{ stroke-width:1.2; stroke-dasharray:2 6; }
+  .core-center{
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+  }
+  .core-dot{
+    width:14px; height:14px; border-radius:50%;
+    background:var(--cyan);
+    box-shadow:0 0 24px 6px rgba(78,225,255,0.65);
+    transition: box-shadow .15s, background .3s;
+  }
+  .core-wrap.listening .core-dot{ background:var(--amber); box-shadow:0 0 30px 8px rgba(255,158,74,0.7); }
+  .core-wrap.speaking .core-dot{ background:var(--ok); box-shadow:0 0 30px 8px rgba(110,255,163,0.6); }
+
+  .status-text{
+    font-size:11px; letter-spacing:0.3em; color:var(--text-dim);
+    text-align:center;
+  }
+  .status-text.active{ color:var(--cyan); }
+
+  .mic-btn{
+    width:58px; height:58px; border-radius:50%;
+    border:1px solid var(--cyan-dim); background:rgba(78,225,255,0.05);
+    color:var(--cyan); font-size:20px; cursor:pointer;
+    display:flex; align-items:center; justify-content:center;
+    transition: all .2s;
+  }
+  .mic-btn:hover{ background:rgba(78,225,255,0.14); border-color:var(--cyan); }
+  .mic-btn.on{ background:rgba(255,158,74,0.14); border-color:var(--amber); color:var(--amber); }
+
+  /* right status panel */
+  .status-panel{
+    grid-area: status;
+    border-left:1px solid var(--panel-line);
+    padding:16px 14px;
+    display:flex; flex-direction:column; gap:18px; overflow-y:auto;
+  }
+  .module{ font-size:10.5px; }
+  .module-row{
+    display:flex; justify-content:space-between; align-items:center;
+    padding:7px 0; border-bottom:1px solid var(--panel-line);
+    color:var(--text-dim);
+  }
+  .module-row .dot{ width:6px; height:6px; border-radius:50%; margin-right:6px; display:inline-block; }
+  .dot.online{ background:var(--ok); box-shadow:0 0 6px var(--ok); }
+  .dot.offline{ background:#3a4750; }
+  .module-name{ color:var(--text); display:flex; align-items:center; }
+  .module-state{ font-size:9px; letter-spacing:.08em; }
+  .module-state.online{ color:var(--ok); }
+  .module-state.offline{ color:var(--text-dim); }
+  .hint{ font-size:9.5px; color:var(--text-dim); line-height:1.6; margin-top:6px; }
+
+  /* bottom input */
+  .input-bar{
+    grid-area: input;
+    border-top:1px solid var(--panel-line);
+    display:flex; align-items:center; gap:12px; padding:0 20px;
+    background:linear-gradient(0deg, rgba(78,225,255,0.03), transparent);
+  }
+  .input-bar input[type=text]{
+    flex:1; background:transparent; border:none; outline:none;
+    color:var(--text); font-family:inherit; font-size:13px; letter-spacing:0.02em;
+    padding:10px 0;
+  }
+  .input-bar input[type=text]::placeholder{ color:var(--text-dim); }
+  .send-btn{
+    background:transparent; border:1px solid var(--cyan-dim); color:var(--cyan);
+    font-family:inherit; font-size:10px; letter-spacing:.15em;
+    padding:9px 16px; cursor:pointer; transition:all .2s;
+  }
+  .send-btn:hover{ background:rgba(78,225,255,0.1); border-color:var(--cyan); }
+
+  /* settings modal */
+  .modal-backdrop{
+    position:fixed; inset:0; background:rgba(3,6,10,0.75); backdrop-filter: blur(4px);
+    display:none; align-items:center; justify-content:center; z-index:10;
+  }
+  .modal-backdrop.open{ display:flex; }
+  .modal{
+    width:420px; background:var(--panel); border:1px solid var(--panel-line);
+    padding:26px; box-shadow:0 0 60px rgba(78,225,255,0.08);
+  }
+  .modal h2{
+    font-family:'Space Grotesk', sans-serif; font-size:14px; letter-spacing:.15em;
+    color:var(--cyan); margin-bottom:18px; font-weight:600;
+  }
+  .field{ margin-bottom:16px; }
+  .field label{ font-size:9.5px; letter-spacing:.1em; color:var(--text-dim); display:block; margin-bottom:6px; }
+  .field input, .field select{
+    width:100%; background:#040608; border:1px solid var(--panel-line);
+    color:var(--text); font-family:inherit; font-size:12px; padding:9px 10px; outline:none;
+  }
+  .field input:focus, .field select:focus{ border-color:var(--cyan-dim); }
+  .field .note{ font-size:9px; color:var(--text-dim); margin-top:6px; line-height:1.5; }
+  .modal-actions{ display:flex; justify-content:flex-end; gap:10px; margin-top:20px; }
+  .btn{
+    font-family:inherit; font-size:10px; letter-spacing:.12em; padding:9px 16px;
+    cursor:pointer; border:1px solid var(--panel-line); background:transparent; color:var(--text-dim);
+  }
+  .btn.primary{ border-color:var(--cyan-dim); color:var(--cyan); }
+  .btn.primary:hover{ background:rgba(78,225,255,0.1); }
+
+  @media (max-width: 900px){
+    .app{ grid-template-columns: 1fr; grid-template-rows: 56px 1fr auto 64px;
+      grid-template-areas: "top" "core" "log" "input"; }
+    .status-panel{ display:none; }
+    .log-panel{ border-right:none; border-top:1px solid var(--panel-line); max-height:160px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="grid-overlay"></div>
+<div class="scanline"></div>
+<div class="vignette"></div>
+
+<div class="app">
+
+  <div class="topbar">
+    <div class="wordmark">EDITH<span>ENHANCED DEFENSE INTELLIGENCE &amp; TACTICAL HANDLER</span></div>
+    <div class="topright">
+      <div class="clock" id="clock">--:--:--</div>
+      <div class="gear" id="gearBtn" title="Settings">⚙</div>
+    </div>
+  </div>
+
+  <div class="log-panel">
+    <div class="panel-label">TRANSCRIPT</div>
+    <div class="log-scroll" id="logScroll"></div>
+  </div>
+
+  <div class="core-panel">
+    <div class="core-wrap" id="coreWrap">
+      <svg viewBox="0 0 280 280">
+        <circle class="ring ring-outer" cx="140" cy="140" r="128"></circle>
+        <circle class="ring ring-mid" cx="140" cy="140" r="104" id="ringMid"></circle>
+        <circle class="ring" cx="140" cy="140" r="80" opacity="0.35"></circle>
+      </svg>
+      <div class="core-center"><div class="core-dot" id="coreDot"></div></div>
+    </div>
+    <div class="status-text" id="statusText">STANDBY</div>
+    <button class="mic-btn" id="micBtn" title="Push to talk">🎙</button>
+  </div>
+
+  <div class="status-panel">
+    <div class="module">
+      <div class="panel-label">SYSTEM MODULES</div>
+      <div class="module-row">
+        <span class="module-name"><span class="dot" id="dotBrain"></span>AI Core</span>
+        <span class="module-state" id="stateBrain">OFFLINE</span>
+      </div>
+      <div class="module-row">
+        <span class="module-name"><span class="dot online"></span>Voice I/O</span>
+        <span class="module-state online">ONLINE</span>
+      </div>
+      <div class="module-row">
+        <span class="module-name"><span class="dot online"></span>Notes / Memory</span>
+        <span class="module-state online">ONLINE</span>
+      </div>
+      <div class="module-row">
+        <span class="module-name"><span class="dot offline"></span>Local Agent</span>
+        <span class="module-state offline">NOT PAIRED</span>
+      </div>
+      <div class="module-row">
+        <span class="module-name"><span class="dot offline"></span>Phone Bridge</span>
+        <span class="module-state offline">NOT PAIRED</span>
+      </div>
+      <div class="hint">Local Agent &amp; Phone Bridge are separate services that pair with this HUD later — a browser can't open apps on your machine or answer calls on its own.</div>
+    </div>
+    <div class="module">
+      <div class="panel-label">NOTES</div>
+      <div id="notesList" style="font-size:10.5px; color:var(--text-dim); display:flex; flex-direction:column; gap:6px;"></div>
+    </div>
+  </div>
+
+  <div class="input-bar">
+    <input type="text" id="textInput" placeholder="Type a command, or hold the mic and speak to EDITH...">
+    <button class="send-btn" id="sendBtn">SEND</button>
+  </div>
+
+</div>
+
+<div class="modal-backdrop" id="settingsModal">
+  <div class="modal">
+    <h2>EDITH CONFIGURATION</h2>
+    <div class="field">
+      <label>ANTHROPIC API KEY</label>
+      <input type="password" id="apiKeyInput" placeholder="sk-ant-...">
+      <div class="note">Stored only in this browser's local storage. Never sent anywhere except directly to Anthropic's API from your machine.</div>
+    </div>
+    <div class="field">
+      <label>VOICE</label>
+      <select id="voiceSelect"></select>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="closeSettings">CLOSE</button>
+      <button class="btn primary" id="saveSettings">SAVE</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ---------- clock ---------- */
+  function tickClock(){
+    document.getElementById('clock').textContent = new Date().toLocaleTimeString('en-US',{hour12:false});
+  }
+  tickClock(); setInterval(tickClock, 1000);
+
+  /* ---------- storage ---------- */
+  const store = {
+    get(k, fallback){ try{ const v = localStorage.getItem(k); return v===null? fallback : JSON.parse(v); }catch(e){ return fallback; } },
+    set(k, v){ localStorage.setItem(k, JSON.stringify(v)); }
+  };
+
+  let apiKey = store.get('edith_api_key', '');
+  let notes = store.get('edith_notes', []);
+  let history = store.get('edith_history', []); // {role, content}
+  let selectedVoiceName = store.get('edith_voice', '');
+
+  /* ---------- log ---------- */
+  const logScroll = document.getElementById('logScroll');
+  function addLog(who, text){
+    const el = document.createElement('div');
+    el.className = 'log-entry ' + who;
+    const tagText = who==='user' ? 'YOU' : who==='edith' ? 'EDITH' : 'SYSTEM';
+    el.innerHTML = '<span class="tag">' + tagText + ' · ' + new Date().toLocaleTimeString('en-US',{hour12:false}) + '</span><span class="txt"></span>';
+    el.querySelector('.txt').textContent = text;
+    logScroll.appendChild(el);
+    logScroll.scrollTop = logScroll.scrollHeight;
+  }
+
+  /* ---------- notes render ---------- */
+  function renderNotes(){
+    const el = document.getElementById('notesList');
+    if(!notes.length){ el.innerHTML = '<div style="opacity:.5">No notes yet.</div>'; return; }
+    el.innerHTML = notes.slice(-6).reverse().map(n =>
+      '<div>▸ ' + escapeHtml(n.text.slice(0,60)) + (n.text.length>60?'…':'') + '</div>'
+    ).join('');
+  }
+  function escapeHtml(s){ const d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
+  renderNotes();
+
+  /* ---------- status / core visuals ---------- */
+  const coreWrap = document.getElementById('coreWrap');
+  const statusText = document.getElementById('statusText');
+  function setState(state){
+    coreWrap.classList.remove('listening','speaking');
+    if(state==='listening'){ coreWrap.classList.add('listening'); statusText.textContent='LISTENING'; statusText.classList.add('active'); }
+    else if(state==='thinking'){ statusText.textContent='PROCESSING'; statusText.classList.add('active'); }
+    else if(state==='speaking'){ coreWrap.classList.add('speaking'); statusText.textContent='RESPONDING'; statusText.classList.add('active'); }
+    else { statusText.textContent='STANDBY'; statusText.classList.remove('active'); }
+  }
+
+  /* subtle idle rotation of mid ring */
+  let rot=0;
+  const ringMid = document.getElementById('ringMid');
+  function animateRing(){
+    rot += 0.15;
+    ringMid.setAttribute('transform', 'rotate(' + rot + ' 140 140)');
+    requestAnimationFrame(animateRing);
+  }
+  animateRing();
+
+  /* ---------- module status ---------- */
+  function refreshBrainStatus(){
+    const dot = document.getElementById('dotBrain');
+    const state = document.getElementById('stateBrain');
+    if(apiKey){ dot.className='dot online'; state.textContent='ONLINE'; state.className='module-state online'; }
+    else { dot.className='dot offline'; state.textContent='NO KEY'; state.className='module-state offline'; }
+  }
+  refreshBrainStatus();
+
+  /* ---------- settings modal ---------- */
+  const settingsModal = document.getElementById('settingsModal');
+  document.getElementById('gearBtn').onclick = () => { settingsModal.classList.add('open'); document.getElementById('apiKeyInput').value = apiKey; };
+  document.getElementById('closeSettings').onclick = () => settingsModal.classList.remove('open');
+  document.getElementById('saveSettings').onclick = () => {
+    apiKey = document.getElementById('apiKeyInput').value.trim();
+    store.set('edith_api_key', apiKey);
+    const vsel = document.getElementById('voiceSelect');
+    selectedVoiceName = vsel.value;
+    store.set('edith_voice', selectedVoiceName);
+    refreshBrainStatus();
+    settingsModal.classList.remove('open');
+    addLog('sys', 'Configuration saved.');
+  };
+
+  /* populate voices */
+  function loadVoices(){
+    const voices = speechSynthesis.getVoices();
+    const sel = document.getElementById('voiceSelect');
+    sel.innerHTML = voices.map(v => '<option value="'+v.name+'">'+v.name+' ('+v.lang+')</option>').join('');
+    if(selectedVoiceName) sel.value = selectedVoiceName;
+  }
+  speechSynthesis.onvoiceschanged = loadVoices;
+  loadVoices();
+
+  /* ---------- speak ---------- */
+  function speak(text){
+    if(!('speechSynthesis' in window)) return;
+    speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    const voices = speechSynthesis.getVoices();
+    const v = voices.find(v => v.name === selectedVoiceName);
+    if(v) utter.voice = v;
+    utter.rate = 1.02; utter.pitch = 0.95;
+    utter.onstart = () => setState('speaking');
+    utter.onend = () => setState('idle');
+    speechSynthesis.speak(utter);
+  }
+
+  /* ---------- local actions EDITH can take from inside the browser ---------- */
+  function runAction(action){
+    try{
+      if(action.type === 'open_url'){
+        window.open(action.url, '_blank');
+        addLog('sys', 'Opened: ' + action.url);
+      } else if(action.type === 'search'){
+        window.open('https://www.google.com/search?q=' + encodeURIComponent(action.query), '_blank');
+        addLog('sys', 'Searched: ' + action.query);
+      } else if(action.type === 'create_note'){
+        notes.push({text: action.text, ts: Date.now()});
+        store.set('edith_notes', notes);
+        renderNotes();
+        addLog('sys', 'Note saved.');
+      } else if(action.type === 'list_notes'){
+        addLog('sys', notes.length ? notes.map((n,i)=> (i+1)+'. '+n.text).join(' | ') : 'No notes stored.');
+      }
+    } catch(e){ addLog('sys', 'Action failed: ' + e.message); }
+  }
+
+  /* ---------- brain call ---------- */
+  const SYSTEM_PROMPT = `You are EDITH, a sharp, efficient personal AI assistant speaking directly to your one user. Tone: calm, capable, a little dry, never fawning, never filler like "Certainly!" or "I'd be happy to". Keep spoken replies tight — 1-3 sentences unless asked for more, since they're read aloud.
+
+You can trigger local actions by including EXACTLY ONE JSON action block on its own line, in this exact format, only when genuinely useful:
+[[ACTION:{"type":"open_url","url":"https://..."}]]
+[[ACTION:{"type":"search","query":"..."}]]
+[[ACTION:{"type":"create_note","text":"..."}]]
+[[ACTION:{"type":"list_notes"}]]
+
+Only emit an action block when the user's request clearly calls for it (e.g. "open gmail", "note this down", "search for X"). Never invent actions the user didn't ask for. If no action is needed, reply with plain text only. You currently do NOT have a paired Local Agent or Phone Bridge — if asked to open a local app/folder/file on the user's computer, or to do something over a phone call, say plainly that isn't paired yet rather than pretending to do it.`;
+
+  async function askBrain(userText){
+    if(!apiKey){
+      addLog('sys', 'No API key configured. Open settings (⚙) and add your Anthropic API key.');
+      return;
+    }
+    setState('thinking');
+    history.push({role:'user', content: userText});
+    try{
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method:'POST',
+        headers:{
+          'Content-Type':'application/json',
+          'x-api-key': apiKey,
+          'anthropic-version':'2023-06-01',
+          'anthropic-dangerous-direct-browser-access':'true'
+        },
+        body: JSON.stringify({
+          model:'claude-sonnet-4-6',
+          max_tokens:400,
+          system: SYSTEM_PROMPT,
+          messages: history.slice(-16)
+        })
+      });
+      if(!res.ok){
+        const errBody = await res.text();
+        throw new Error('API error ' + res.status + ': ' + errBody.slice(0,200));
+      }
+      const data = await res.json();
+      let reply = (data.content || []).map(b => b.text || '').join('').trim();
+
+      const actionMatch = reply.match(/\[\[ACTION:(\{.*?\})\]\]/);
+      if(actionMatch){
+        try{ runAction(JSON.parse(actionMatch[1])); } catch(e){}
+        reply = reply.replace(actionMatch[0], '').trim();
+      }
+
+      history.push({role:'assistant', content: reply});
+      store.set('edith_history', history.slice(-30));
+
+      addLog('edith', reply || '(no reply text)');
+      speak(reply || 'Done.');
+    } catch(e){
+      setState('idle');
+      addLog('sys', 'Brain error: ' + e.message);
+    }
+  }
+
+  /* ---------- text input ---------- */
+  const textInput = document.getElementById('textInput');
+  function submitText(){
+    const val = textInput.value.trim();
+    if(!val) return;
+    addLog('user', val);
+    textInput.value = '';
+    askBrain(val);
+  }
+  document.getElementById('sendBtn').onclick = submitText;
+  textInput.addEventListener('keydown', e => { if(e.key==='Enter') submitText(); });
+
+  /* ---------- voice recognition ---------- */
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const micBtn = document.getElementById('micBtn');
+  let recognizing = false;
+  let recognizer = null;
+
+  const isSecureCtx = window.isSecureContext || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  const isFileProtocol = location.protocol === 'file:';
+
+  const ERR_MESSAGES = {
+    'not-allowed': 'Mic permission denied. Click the padlock/site-info icon in the address bar, allow Microphone, then reload.',
+    'service-not-allowed': 'Browser blocked the speech service — check mic permission in your browser/OS settings.',
+    'no-speech': 'Didn\'t catch anything. Try again and speak right after the mic turns amber.',
+    'audio-capture': 'No microphone found. Check it\'s connected and selected as the input device.',
+    'network': 'Speech recognition needs an internet connection — check yours and retry.',
+    'aborted': 'Listening stopped.'
+  };
+
+  function micPreflight(){
+    if(isFileProtocol){
+      addLog('sys', 'Mic blocked: this page is open as a local file (file://). Serve it over http(s) — e.g. run it on your domain, or locally via a tiny server like `npx serve` — then try again.');
+      return false;
+    }
+    if(!isSecureCtx){
+      addLog('sys', 'Mic blocked: browsers only allow microphone access on HTTPS (or localhost). Your domain needs to be served over https:// for voice to work.');
+      return false;
+    }
+    if(!SR){
+      addLog('sys', 'Speech recognition isn\'t supported in this browser. Use Chrome or Edge — Firefox and Safari have little to no support.');
+      return false;
+    }
+    return true;
+  }
+
+  if(SR){
+    recognizer = new SR();
+    recognizer.lang = 'en-US';
+    recognizer.interimResults = false;
+    recognizer.maxAlternatives = 1;
+
+    recognizer.onstart = () => { recognizing = true; micBtn.classList.add('on'); setState('listening'); };
+    recognizer.onend = () => { recognizing = false; micBtn.classList.remove('on'); if(statusText.textContent==='LISTENING') setState('idle'); };
+    recognizer.onerror = (e) => {
+      addLog('sys', ERR_MESSAGES[e.error] || ('Mic error: ' + e.error));
+      recognizing = false; micBtn.classList.remove('on'); setState('idle');
+    };
+    recognizer.onresult = (e) => {
+      const said = e.results[0][0].transcript;
+      addLog('user', said);
+      askBrain(said);
+    };
+  }
+
+  micBtn.onclick = () => {
+    if(!micPreflight()) return;
+    if(recognizing){ recognizer.stop(); return; }
+    micBtn.disabled = true;
+    try{ recognizer.start(); }
+    catch(e){
+      if(e.name === 'InvalidStateError'){
+        // already running under the hood — resync state instead of erroring
+        recognizing = true; micBtn.classList.add('on'); setState('listening');
+      } else {
+        addLog('sys', 'Mic error: ' + e.message);
+      }
+    }
+    setTimeout(() => { micBtn.disabled = false; }, 300);
+  };
+
+  if(!micPreflight()){
+    micBtn.style.opacity = 0.35;
+  }
+
+  /* ---------- boot sequence ---------- */
+  addLog('sys', 'EDITH online. Voice HUD initialized.');
+  if(!apiKey){ addLog('sys', 'No API key set — open settings (⚙ top right) to connect the AI core.'); }
+  else { addLog('sys', 'AI core linked.'); }
+
+})();
+</script>
+</body>
+</html>
